@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HD Map Review</title>
+<style>
+:root{--bg:#14161a;--panel:#1d2026;--line:#2c313a;--fg:#e6e8eb;--mut:#9aa3ad;--acc:#4fc3f7;--warn:#ffb74d;--err:#ef5350;--ok:#66bb6a}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:13px/1.35 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;overflow:hidden}
+#app{display:grid;grid-template-columns:270px 1fr 44%;grid-template-rows:42px 1fr 24px;height:100vh}
+header{grid-column:1/4;display:flex;align-items:center;gap:6px;padding:0 8px;background:var(--panel);border-bottom:1px solid var(--line);overflow-x:auto;white-space:nowrap}
+header .title{font-weight:600;margin-right:8px}
+header .hchk{display:flex;align-items:center;gap:4px;color:var(--mut)}
+button,select,input{background:#262a31;color:var(--fg);border:1px solid #3a404a;border-radius:4px;padding:4px 7px;font:inherit}
+button:hover{border-color:var(--acc)}
+button.on{background:#1f4d63;border-color:var(--acc)}
+.sep{width:1px;height:24px;background:var(--line);margin:0 4px}
+#side{background:var(--panel);border-right:1px solid var(--line);overflow:auto;padding:8px}
+#side h3{margin:12px 0 6px;font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--mut)}
+#side label{display:flex;align-items:center;gap:6px;margin:3px 0}
+#props .row{display:grid;grid-template-columns:110px 1fr;gap:4px;align-items:center;margin:3px 0}
+#props input,#props select{width:100%}
+#props .btns{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+#mapwrap{position:relative;overflow:hidden}
+#map{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair}
+#camwrap{display:flex;flex-direction:column;border-left:1px solid var(--line);background:#0d0f12;min-width:0}
+#camctl{display:flex;gap:6px;align-items:center;padding:6px;background:var(--panel);border-bottom:1px solid var(--line);flex-wrap:wrap}
+#camctl input[type=range]{flex:1;min-width:120px}
+#cam{flex:1;width:100%;min-height:0}
+#issues{max-height:260px;overflow:auto;border:1px solid var(--line);border-radius:4px}
+#issues div{padding:3px 5px;border-bottom:1px solid var(--line);cursor:pointer}
+#issues div:hover{background:#262a31}
+.error{color:var(--err)} .warn{color:var(--warn)} .info{color:var(--mut)}
+footer{grid-column:1/4;background:var(--panel);border-top:1px solid var(--line);padding:3px 8px;color:var(--mut);display:flex;gap:16px;white-space:nowrap;overflow:hidden}
+#help{position:absolute;right:8px;top:8px;background:rgba(20,22,26,.92);border:1px solid var(--line);border-radius:6px;padding:8px 10px;max-width:330px;display:none;font-size:12px}
+#help b{color:var(--acc)}
+.legend span{display:inline-block;width:18px;height:3px;margin-right:4px;vertical-align:middle}
+kbd{background:#262a31;border:1px solid #3a404a;border-radius:3px;padding:0 3px;font-size:11px}
+</style>
+</head>
+<body>
+<div id="app">
+<header>
+  <span class="title">HD Map Review</span>
+  <select id="layer" title="background layer"></select>
+  <span class="sep"></span>
+  <button data-mode="select" class="on" title="select / move vertices (V)">Select</button>
+  <button data-mode="line" title="draw lane line / curb (1)">+Line</button>
+  <button data-mode="lane" title="draw lane by centreline (2)">+Lane</button>
+  <button data-mode="lane2" title="lane between two lines: click left then right (3)">+Lane⇆</button>
+  <button data-mode="xw" title="crosswalk: 2 clicks along walking direction + 1 for width (4)">+Crosswalk</button>
+  <button data-mode="stop" title="stop line: 2 clicks (5)">+Stop</button>
+  <button data-mode="poly" title="intersection polygon (6)">+Intersection</button>
+  <button data-mode="link" title="link successor: select lane, then click next lane (L)">Link</button>
+  <label class="hchk" title="+Line / +Lane: draw a smooth curve through the clicked points instead of straight segments"><input type="checkbox" id="curve" checked> smooth curve</label>
+  <span class="sep"></span>
+  <button id="undo" title="Ctrl+Z">Undo</button><button id="redo" title="Ctrl+Y">Redo</button>
+  <button id="save" title="Ctrl+S">Save</button>
+  <button id="qa">Run QA</button>
+  <button id="export">Export AV2</button>
+  <button id="reload" title="reload auto labels (discard edits in browser)">Reload auto</button>
+  <button id="helpbtn">?</button>
+</header>
+<aside id="side">
+  <h3>Show</h3>
+  <label><input type="checkbox" data-show="lanes" checked> lane areas</label>
+  <label><input type="checkbox" data-show="center" checked> centrelines + arrows</label>
+  <label><input type="checkbox" data-show="lines" checked> lane lines / curbs</label>
+  <label><input type="checkbox" data-show="xw" checked> crosswalks / stop lines</label>
+  <label><input type="checkbox" data-show="inter" checked> intersections</label>
+  <label><input type="checkbox" data-show="ids"> ids</label>
+  <label><input type="checkbox" data-show="issues" checked> QA markers</label>
+  <label><input type="checkbox" id="linked" checked> move shared vertices</label>
+  <h3>Selected</h3>
+  <div id="props"><span class="info">click an element</span></div>
+  <h3>QA issues <span id="qasum" class="info"></span></h3>
+  <label><input type="checkbox" id="showinfo"> include info</label>
+  <div id="issues"></div>
+  <h3>Legend</h3>
+  <div class="legend">
+    <div><span style="background:#fff"></span>white line &nbsp;<span style="background:#ffd54f"></span>yellow</div>
+    <div><span style="background:#ef5350"></span>curb &nbsp;<span style="background:#f48fb1"></span>parking edge</div>
+    <div><span style="background:#888"></span>virtual / unpainted</div>
+    <div><span style="background:#66bb6a"></span>lane with route &nbsp;<span style="background:#ff9800"></span>against</div>
+    <div><span style="background:#ba68c8"></span>intersection connector</div>
+    <div><span style="background:#26c6da"></span>parking lane</div>
+  </div>
+</aside>
+<div id="mapwrap"><canvas id="map"></canvas>
+  <div id="help">
+  <b>Navigate</b>: wheel zoom, drag empty space to pan. <kbd>Shift</kbd>+click: show that spot in the camera panel.<br>
+  <b>Select</b>: click an element. Drag a vertex to move it (shared vertices move together). Double-click a segment to insert a vertex; right-click a vertex to delete it.<br>
+  <b>Draw</b>: pick a +tool, then either <b>drag</b> to sketch it in one stroke (done when you let go), or click points and press <kbd>Enter</kbd> / double-click to finish. With <i>smooth curve</i> on, +Line and +Lane bend smoothly through your points, so 3–4 clicks are enough for a curve. <kbd>Backspace</kbd> removes the last point, <kbd>Esc</kbd> cancels. Points within 8 px of an existing vertex snap onto it.<br>
+  <b>Pan while drawing</b>: hold <kbd>Space</kbd> and drag (or middle-drag / <kbd>Alt</kbd>+drag).<br>
+  <b>Keys</b>: <kbd>Del</kbd> delete element, <kbd>R</kbd> mark reviewed, <kbd>C</kbd> recompute centreline, <kbd>F</kbd> reverse lane, <kbd>S</kbd> smooth, <kbd>G</kbd> snap nearby lane edges onto the selected painted line, <kbd>N</kbd> next issue, <kbd>Ctrl+Z/Y</kbd> undo/redo, <kbd>Ctrl+S</kbd> save, <kbd>[</kbd>/<kbd>]</kbd> prev/next camera frame.<br>
+  <b>Link</b>: select a lane, press <kbd>L</kbd>, click the lane that follows it (click again to unlink).
+  </div>
+</div>
+<div id="camwrap">
+  <div id="camctl">
+    <select id="camsel"></select>
+    <button id="kprev">◀</button><input type="range" id="kslider" min="0" max="1" value="0"><button id="knext">▶</button>
+    <label><input type="checkbox" id="follow" checked> follow selection</label>
+    <label><input type="checkbox" id="camov" checked> overlay</label>
+    <span id="caminfo" class="info"></span>
+  </div>
+  <canvas id="cam"></canvas>
+</div>
+<footer><span id="status">loading…</span><span id="pos"></span><span id="progress"></span><span id="src"></span></footer>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>
