@@ -121,3 +121,12 @@ python3 tools/make_demo.py <recording> --center X Y --size 200 --out demo_inters
 
 This cuts one area of a finished map, with the camera frames that see it, into a small review-only
 recording and a zip. X Y are map coordinates, which the review tool shows under the cursor.
+
+## License
+
+The code is released under the [MIT License](LICENSE).
+
+It relies on other open-source projects, which keep their own licenses: the YOLOPv2 lane model (MIT,
+downloaded separately), KISS-ICP (MIT), Open3D (MIT), PyTorch (BSD-3-Clause), OpenCV (Apache 2.0),
+Flask (BSD-3-Clause), NumPy and SciPy (BSD-3-Clause) and Matplotlib (Matplotlib license).
+The demo data (camera images and map of one drive) is provided for trying the tool only.
