@@ -1,0 +1,10 @@
+# Tested with Python 3.12 and the versions below (Ubuntu 22.04, CUDA 12.4).
+# Install PyTorch first if you need a specific CUDA build: https://pytorch.org/get-started/locally/
+numpy>=1.26
+scipy>=1.11
+opencv-python>=4.8
+torch>=2.1
+kiss-icp>=1.0,<2
+open3d>=0.18
+flask>=3.0
+matplotlib>=3.8

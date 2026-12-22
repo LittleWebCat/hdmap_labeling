@@ -1,4 +1,4 @@
-# HD map for the 3D LiDAR view: recording 20261125_125612
+# HD map for the 3D LiDAR view
 
 | file | what it is |
 |---|---|
@@ -21,9 +21,9 @@
 
 ## Frames
 
-* **map**: the frame all points are stored in. It is the Ouster *calibration* frame (x forward, y left, z up) of LiDAR scan 0, in metres. z is the road surface. The map is **not georeferenced**, because the recording has no GPS.
+* **map**: the frame all points are stored in. It is the LiDAR sensor frame (x forward, y left, z up) of LiDAR scan 0, in metres. z is the road surface. The map is **not georeferenced**. The recording name is in `hdmap3d.json`.
 * **calib**: calibration frame of a given scan. `X_map = T_map_from_calib(scan) @ X_calib`, from `poses.csv`. These are LiDAR odometry poses with loop closure; consecutive scans agree to about 3 cm.
-* **os_lidar**: frame of the raw `.pcd` points. `X_calib = T_calib_from_os_lidar @ X_os_lidar`, with the matrix given in `hdmap3d.json` (a 180° turn about z and +0.038 m in z).
+* **os_lidar**: frame of the raw point files. `X_calib = T_calib_from_os_lidar @ X_os_lidar`, with the matrix given in `hdmap3d.json` (`lidar.to_sensor_frame` in the recording's rig.json).
 
 To draw the map over scan *k* in the frame your viewer uses for the points:
 

@@ -1,7 +1,9 @@
 """Zip the current HD-map version (3D export + Argoverse 2 + editable source + poses + loader) with a README.
 
-Usage:  python3 s11_package.py          -> output/export/hdmap_20261125_125612_<saved time>.zip
+Usage:  python3 s11_package.py          -> <output>/export/hdmap_<recording>_<saved time>.zip
 Run s6_export.py and s10_export_3d.py on the same hdmap_edit.json first (the script refuses stale exports).
+Notes about this particular map (known gaps, assumptions) go in <output>/package_notes.md; they are added to
+the README's Limitations section.
 """
 import json
 import os
@@ -12,14 +14,13 @@ import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from common import OUT  # noqa: E402
+from common import OUT, cams, rig  # noqa: E402
 
-REC = "20261125_125612"
+REC = rig()["name"]
 
 README = """# HD map: recording {rec}, version {ver}
 
-Lane-level HD map of a ~1 km loop around one block, labelled from the 7 cameras and the Ouster OS1-128
-LiDAR of recording `{rec}`. It was auto-labelled, then reviewed and corrected by hand in the review tool,
+Lane-level HD map labelled from the LiDAR and {ncam} camera(s) of recording `{rec}`. It was auto-labelled, then reviewed and corrected by hand in the review tool,
 and last saved {saved}.
 
 ## What is in this zip
@@ -56,19 +57,19 @@ QA: **{err} errors, {warn} warnings**. Warnings: {warn_text}. Info items are lan
 
 All coordinates are in metres.
 
-* **map**: the frame everything is stored in. It is the Ouster *calibration* frame (x forward, y left, z up) of
+* **map**: the frame everything is stored in. It is the LiDAR sensor frame (x forward, y left, z up) of
   LiDAR scan 0, at the start of the drive. z is the road-surface height. The map is **not georeferenced**, because the
   recording has no GPS.
 * **calib**: the calibration frame of LiDAR scan *k*. `X_map = T_map_from_calib[k] @ X_calib`, taken from `poses.csv`.
   The poses are LiDAR odometry with a loop closure; consecutive scans agree to about 3 cm.
-* **os_lidar**: the frame of the raw `.pcd` points. `X_calib = T_calib_from_os_lidar @ X_os_lidar`, where
+* **os_lidar**: the frame of the raw point files. `X_calib = T_calib_from_os_lidar @ X_os_lidar`, where
 
 ```
 T_calib_from_os_lidar =
 {tcp}
 ```
 
-(a 180° turn about z plus 0.038 m in z). It is also stored in `hdmap3d.json`.
+(`lidar.to_sensor_frame` in the recording's rig.json). It is also stored in `hdmap3d.json`.
 
 ## Formats
 
@@ -123,7 +124,7 @@ for pl in m.polylines(frame="os_lidar", scan=1000, max_range=80):
     print(pl["layer"], pl["id"], pl["color"], pl["points"].shape)
 
 # or by timestamp (pose interpolated between scans)
-pls = m.polylines(frame="os_lidar", ros_ns=1795632972214716611)
+pls = m.polylines(frame="os_lidar", ros_ns={ros0})
 
 # Open3D
 import open3d as o3d
@@ -144,17 +145,10 @@ the point cloud. Alternatively, publish `m.polylines(frame="os_lidar", ...)` dir
 
 * **Replay only.** The poses exist only for this drive. On a new drive the car first has to be localised in this map
   frame, e.g. by registering live LiDAR scans against this drive's point clouds.
-* **Side-street lanes at I2 and I3** were inferred from crosswalk widths, because the car never drove those streets.
-  They are short stubs about 8 m past the crosswalk, and their lane counts are estimates.
-* The **parking-lot access road at I0** (where the drive starts) is mapped as **one-way, outbound**, based on a
-  ONE WAY sign and on the car driving down the middle of it.
-* No connector exists for the straight-across move at I0 from the east street onto the access road, which is
-  consistent with that road being one-way.
-* The **hand-drawn double yellow lines** on the I0 east and south streets have little paint evidence in the LiDAR.
-
+{notes}
 ## Provenance
 
-Built with `hdmap_labeling/` in the recording folder:
+Built with `hdmap_labeling` (`python3 hdmap.py run`, then `review`, `refine` and `export`):
 
 1. LiDAR odometry and loop closure
 2. ground and paint maps from LiDAR reflectivity, plus camera colour and YOLOPv2 lane detection
@@ -185,8 +179,13 @@ def main():
     warns = [f"{i['element']} {i['id']} {i['message']}" for i in q["issues"] if i["severity"] == "warn"]
     tcp = "\n".join("  [" + ", ".join(f"{v:9.6f}" for v in row) + "]" for row in d["T_calib_from_os_lidar"])
     nscan = sum(1 for _ in open(os.path.join(d3, "poses.csv"))) - 1
+    with open(os.path.join(d3, "poses.csv")) as f:
+        next(f)
+        ros0 = next(f).split(",")[1]
+    nf = os.path.join(OUT, "package_notes.md")
+    notes = open(nf).read().strip() + "\n" if os.path.exists(nf) else ""
     text = README.format(
-        rec=REC, ver=ver, saved=time.strftime("%Y-%m-%d %H:%M", time.localtime(t_edit)), nscan=nscan,
+        rec=REC, ver=ver, ncam=len(cams()), ros0=ros0, notes=notes, saved=time.strftime("%Y-%m-%d %H:%M", time.localtime(t_edit)), nscan=nscan,
         lanes=len(hd["lanes"]), conn=sum(l["is_intersection"] for l in hd["lanes"]),
         park=sum(l["lane_type"] == "PARKING" for l in hd["lanes"]),
         lines=sum(l["kind"] == "line" for l in hd["lane_lines"]), curbs=sum(l["kind"] == "curb" for l in hd["lane_lines"]),

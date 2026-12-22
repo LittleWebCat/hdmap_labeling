@@ -1,6 +1,10 @@
 """Ego-vehicle body masks per camera (True = car body: hood, trunk, hitch).
-The glossy hood reflects the scene, so a temporal-variance mask fails; polygons
-were traced on full-resolution frames (see output/ego_mask_*.jpg for checks)."""
+
+Each camera's mask comes from rig.json: "ego_mask" is a list of pixel polygons [[x, y], ...] traced on
+full-resolution frames, and/or "ego_mask_image" is a PNG the size of the image (non-zero = car body).
+A glossy hood reflects the scene, so a mask learned from image change does not work; trace it once.
+Writes output/ego_masks.npz and output/ego_mask_<camera>.jpg (the mask drawn on one frame, for checking).
+"""
 import os
 import sys
 
@@ -8,28 +12,33 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(__file__))
-from common import CAMS, OUT, REC, calib, camera_index  # noqa: E402
-
-POLYS = {
-    "front_mid": [[(0, 960), (300, 900), (500, 840), (590, 770), (700, 735), (1220, 730), (1360, 770),
-                   (1500, 840), (1700, 890), (1920, 930), (1920, 1080), (0, 1080)]],
-    "back": [[(0, 980), (700, 965), (1300, 965), (1920, 980), (1920, 1080), (0, 1080)],
-             [(0, 820), (90, 840), (210, 885), (320, 950), (400, 1000), (500, 1080), (0, 1080)]],
-}
+from common import OUT, REC, cam_cfg, calib, camera_index, cams, rec_path  # noqa: E402
 
 
 def main():
+    os.makedirs(OUT, exist_ok=True)
     out = {}
-    for cam in CAMS:
+    for cam in cams():
         c = calib()[cam]
+        cfg = cam_cfg(cam)
         m = np.zeros((c["H"], c["W"]), np.uint8)
-        for poly in POLYS.get(cam, []):
+        for poly in cfg.get("ego_mask", []):
             cv2.fillPoly(m, [np.array(poly, np.int32)], 1)
+        if cfg.get("ego_mask_image"):
+            im = cv2.imread(rec_path(cfg["ego_mask_image"]), cv2.IMREAD_GRAYSCALE)
+            if im is None or im.shape != m.shape:
+                sys.exit(f"{cam}: ego_mask_image must be a {c['W']}x{c['H']} image")
+            m |= (im > 0).astype(np.uint8)
         out[cam] = m > 0
         files = camera_index()[cam][2]
-        vis = cv2.imread(os.path.join(REC, files[2000]))
-        vis[out[cam]] = (0.5 * vis[out[cam]] + [0, 0, 127]).astype(np.uint8)
-        cv2.imwrite(os.path.join(OUT, f"ego_mask_{cam}.jpg"), cv2.resize(vis, (vis.shape[1] // 3, vis.shape[0] // 3)))
+        if files:
+            vis = cv2.imread(os.path.join(REC, files[min(2000, len(files) // 2)]))
+            if vis is not None and vis.shape[:2] == m.shape:
+                vis[out[cam]] = (0.5 * vis[out[cam]] + [0, 0, 127]).astype(np.uint8)
+                cv2.imwrite(os.path.join(OUT, f"ego_mask_{cam}.jpg"),
+                            cv2.resize(vis, (vis.shape[1] // 3, vis.shape[0] // 3)))
+            elif vis is not None:
+                print(f"warning: {cam} images are {vis.shape[1]}x{vis.shape[0]}, calibration says {c['W']}x{c['H']}")
         print(cam, "body fraction", round(out[cam].mean(), 3))
     np.savez_compressed(os.path.join(OUT, "ego_masks.npz"), **out)
 

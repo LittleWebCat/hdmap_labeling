@@ -79,8 +79,11 @@ def main():
         # LiDAR is geometrically sharpest -> main term; camera + model confirm/fill
         paint = np.clip(0.6 * p_lidar + 0.25 * p_cam + 0.15 * p_ll, 0, 1)
         paint = np.maximum(paint, np.minimum(p_lidar, 1.0) * 0.9)
-    else:
+    else:  # no cameras: LiDAR only, and no colour evidence (every line is classified white)
         paint = p_lidar
+        none = np.full(refl.shape, np.nan, np.float16)
+        np.save(os.path.join(BEV, "cam_bright.npy"), none)
+        np.save(os.path.join(BEV, "cam_yellow.npy"), none)
     paint[~np.isfinite(refl)] = 0
     np.save(os.path.join(BEV, "paint.npy"), paint.astype(np.float16))
     print("paint>0.5 fraction", float((paint > 0.5).mean()))

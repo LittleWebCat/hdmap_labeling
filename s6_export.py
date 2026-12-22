@@ -3,8 +3,8 @@
 usage: python s6_export.py [hdmap.json]   (default: output/hdmap_edit.json, else hdmap_auto.json)
 
 Writes output/export/
-  log_map_archive_20261125_125612.json   AV2 format: lane_segments, pedestrian_crossings, drivable_areas
-  extras_20261125_125612.json            elements AV2 has no slot for: stop lines, intersections,
+  log_map_archive_<recording>.json   AV2 format: lane_segments, pedestrian_crossings, drivable_areas
+  extras_<recording>.json            elements AV2 has no slot for: stop lines, intersections,
                                          painted lane lines / curbs, parking lanes, lane centerlines
 """
 import json

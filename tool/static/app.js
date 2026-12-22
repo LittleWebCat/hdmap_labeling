@@ -550,7 +550,7 @@ async function showView(x, y){
   const cam = $('#camsel').value; const r = await fetch(`/api/view?x=${x}&y=${y}&cam=${cam}`).then(r => r.json());
   if (!r.ok){ status('no camera frame sees this spot'); return; } setCam(r);
 }
-async function loadFrame(cam, k){ const r = await fetch(`/api/frame?cam=${cam}&k=${k}`).then(r => r.json()); setCam(r); }
+async function loadFrame(cam, k){ const r = await fetch(`/api/frame?cam=${cam}&k=${k}`).then(r => r.json()); if (r.ok) setCam(r); }
 function setCam(r){
   S.cam = r; $('#kslider').value = r.key; $('#caminfo').textContent = `${r.cam}  t=${r.t.toFixed(2)}s  key ${r.key}`;
   const im = new Image(); im.onload = () => { S.camImg = im; drawCam(); }; im.src = r.img; draw();
@@ -598,7 +598,7 @@ function drawCam(){
     if (S.sel.col === 'crosswalks') stroke(xwPoly(e), '#00e5ff', 3, true); } }
   cctx.restore();
 }
-$('#kslider').oninput = () => loadFrame($('#camsel').value === 'auto' ? (S.cam ? S.cam.cam : 'front_mid') : $('#camsel').value, +$('#kslider').value);
+$('#kslider').oninput = () => loadFrame($('#camsel').value === 'auto' ? (S.cam ? S.cam.cam : S.meta.main_cam) : $('#camsel').value, +$('#kslider').value);
 $('#kprev').onclick = () => stepFrame(-1); $('#knext').onclick = () => stepFrame(1);
 $('#camsel').onchange = () => { if (S.cam && $('#camsel').value !== 'auto') loadFrame($('#camsel').value, S.cam.key); };
 $('#camov').onchange = drawCam;
@@ -653,7 +653,9 @@ async function loadMap(src){
   const xy = S.meta.keys.xy; let mx = [1e9, -1e9], my = [1e9, -1e9]; for (const p of xy){ mx = [Math.min(mx[0], p[0]), Math.max(mx[1], p[0])]; my = [Math.min(my[0], p[1]), Math.max(my[1], p[1])]; }
   S.view.cx = (mx[0] + mx[1]) / 2; S.view.cy = (my[0] + my[1]) / 2;
   resize(); S.view.scale = Math.min(cv.width / (mx[1] - mx[0] + 60), cv.height / (my[1] - my[0] + 60));
-  await loadMap('edit'); loadFrame('front_mid', Math.floor(S.meta.keys.n * 0.3));
+  if (S.meta.name) document.title = `HD map: ${S.meta.name}`;
+  if (!S.meta.cams.length) $('#camwrap').style.display = 'none';   // LiDAR-only rig: no camera panel
+  await loadMap('edit'); if (S.meta.main_cam) loadFrame(S.meta.main_cam, Math.floor(S.meta.keys.n * 0.3));
   status('ready — press ? for help');
 })();
 window.addEventListener('resize', resize);

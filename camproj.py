@@ -7,17 +7,17 @@ import torch
 from scipy.spatial.transform import Rotation, Slerp
 
 sys.path.insert(0, os.path.dirname(__file__))
-from common import OUT, calib, lidar_index  # noqa: E402
+from common import OUT, calib, lidar_index, scan_period  # noqa: E402
 
 DEV = "cuda" if torch.cuda.is_available() else "cpu"
 
 
 class PoseInterp:
-    """T_world_sensor at an arbitrary host time (ns). Scan pose time = ros_stamp + 25 ms."""
+    """T_world_sensor at an arbitrary host time (ns). Scan pose time = stamp + half a scan period."""
 
     def __init__(self, poses, offset_s=0.0):
         _, ros, _ = lidar_index()
-        self.t = (ros - ros[0]).astype(np.float64) * 1e-9 + 0.025
+        self.t = (ros - ros[0]).astype(np.float64) * 1e-9 + scan_period() / 2
         self.t0_ns = int(ros[0])
         self.P = poses
         self.slerp = Slerp(self.t, Rotation.from_matrix(poses[:, :3, :3]))

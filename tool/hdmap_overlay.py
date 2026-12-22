@@ -8,8 +8,8 @@ numpy only; Open3D is optional (line_set(), and the --show demo).
         draw_polyline(pl["points"], pl["color"])          # points: (N, 3) in the frame of that scan
 
 Frames
-    map       Ouster calibration frame of LiDAR scan 0 (x fwd, y left, z up). The map is stored in this frame.
-    calib     Ouster calibration frame of a given scan          X_map   = T_map_from_calib(scan) @ X_calib
+    map       LiDAR sensor frame of LiDAR scan 0 (x fwd, y left, z up). The map is stored in this frame.
+    calib     LiDAR sensor frame of a given scan                X_map   = T_map_from_calib(scan) @ X_calib
     os_lidar  frame of the raw .pcd points of a given scan      X_calib = T_calib_from_os_lidar @ X_os_lidar
 
 Demo:  python3 hdmap_overlay.py --scan 1000 --pcd /path/to/lidar/001000.pcd --show

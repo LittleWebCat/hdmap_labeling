@@ -1,7 +1,7 @@
 """Step 8: project the labelled map into camera images (visual verification).
 
 usage: python s8_camera_check.py [hdmap.json]
-writes output/camera_check/*.jpg  (one sheet per check location, 3 views each)
+writes output/camera_check/*.jpg  (one sheet per check location, the 3 best views from the rig's cameras)
 """
 import json
 import os
@@ -12,7 +12,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(__file__))
 from camproj import PoseInterp  # noqa: E402
-from common import OUT, REC, calib, camera_index  # noqa: E402
+from common import OUT, REC, calib, camera_index, main_cam, map_cams  # noqa: E402
 import s2_ground_map as s2  # noqa: E402
 
 COL = {"CURB": (80, 80, 255), "VIRTUAL_EDGE": (80, 80, 200), "PARKING_EDGE": (255, 128, 255), "NONE": (160, 160, 160)}
@@ -84,7 +84,7 @@ def overlay(hd, cam, j, P):
 def best_frames(x, y, P, n=3):
     """frames where (x, y) is 6-14 m in front of a camera."""
     out = []
-    for cam in ("front_mid", "front_left", "front_right", "back"):
+    for cam in map_cams():
         idx, tns, files = camera_index()[cam]
         c = calib()[cam]
         best = None
@@ -106,9 +106,13 @@ def best_frames(x, y, P, n=3):
 def main():
     f = sys.argv[1] if len(sys.argv) > 1 else os.path.join(OUT, "hdmap_auto.json")
     hd = json.load(open(f))
+    if not map_cams():
+        print("no cameras: nothing to check")
+        return
     poses = s2.load_poses()
     offs = {k: v["offset_s"] for k, v in json.load(open(os.path.join(OUT, "time_offsets.json"))).items()}
-    PI = {c: PoseInterp(poses, offs.get(c, -0.1)) for c in ("front_mid", "front_left", "front_right", "back")}
+    PI = {c: PoseInterp(poses, offs.get(c, -0.1)) for c in map_cams()}
+    ref = main_cam() if main_cam() in PI else map_cams()[0]
     od = os.path.join(OUT, "camera_check")
     os.makedirs(od, exist_ok=True)
     spots = [(f"intersection{it['id']}", np.mean(np.array(it["polygon"])[:, :2], 0)) for it in hd["intersections"]]
@@ -118,7 +122,7 @@ def main():
             spots.append((f"lane{l['id']}", np.array(l["centerline"][len(l["centerline"]) // 2])[:2]))
     for name, (x, y) in spots:
         tiles = []
-        for cam, j in best_frames(x, y, PI["front_mid"]):
+        for cam, j in best_frames(x, y, PI[ref]):
             img, fn = overlay(hd, cam, j, PI[cam])
             img = cv2.resize(img, (800, int(800 * img.shape[0] / img.shape[1])))
             cv2.putText(img, f"{cam} {os.path.basename(fn)}", (8, 24), 0, 0.7, (0, 255, 255), 2)

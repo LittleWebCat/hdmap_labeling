@@ -1,10 +1,14 @@
 """Step 3: camera -> BEV.  For keyframes every ~0.75 m, project the LiDAR road
-surface cells (0.05 m) into 6 cameras, sample
+surface cells (0.05 m) into every camera with "use": true in rig.json, sample
   * RGB colour            -> orthophoto (for review + yellow/white classification)
   * YOLOPv2 lane-line prob -> model lane evidence
   * YOLOPv2 drivable prob  -> model road evidence
 with LiDAR-based occlusion rejection (cells behind cars/poles are skipped).
-Also estimates the camera<->LiDAR time offset per camera first.
+Also estimates the camera<->LiDAR time offset per camera first (skipped for a camera whose rig entry
+gives "time_offset_s"). Without cameras this step does nothing and the map is built from LiDAR alone.
+
+YOLOPv2 weights: HDMAP_YOLOP, else weights/yolopv2.pt next to this file, else ~/YOLOPv2/data/weights/yolopv2.pt
+(download: https://github.com/CAIC-AD/YOLOPv2/releases/download/V0.0.1/yolopv2.pt).
 """
 import json
 import os
@@ -20,12 +24,21 @@ from scipy import ndimage
 
 sys.path.insert(0, os.path.dirname(__file__))
 from camproj import DEV, PoseInterp, project_torch  # noqa: E402
-from common import OUT, REC, calib, camera_index  # noqa: E402
+from common import OUT, REC, cam_cfg, calib, camera_index, main_cam, map_cams, scan_period  # noqa: E402
 import s2_ground_map as s2  # noqa: E402
 
 BEV = os.path.join(OUT, "bev")
-USE_CAMS = ["front_mid", "front_left", "front_right", "back", "back_left", "back_right"]
-YOLOP = os.path.expanduser("~/YOLOPv2/data/weights/yolopv2.pt")
+
+
+def find_yolop():
+    """Path of the YOLOPv2 TorchScript weights, or None."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    for p in (os.environ.get("HDMAP_YOLOP"), os.path.join(here, "weights", "yolopv2.pt"),
+              os.path.expanduser("~/YOLOPv2/data/weights/yolopv2.pt")):
+        if p and os.path.exists(p):
+            return p
+    return None
+
 WIN = 22.0  # metres around the car
 
 
@@ -50,7 +63,13 @@ def cell_z(g, height, gz, xs, ys):
 
 class Yolop:
     def __init__(self):
-        self.m = torch.jit.load(YOLOP, map_location=DEV).half().eval()
+        f = find_yolop()
+        if f is None:
+            sys.exit("YOLOPv2 weights not found. Download yolopv2.pt from "
+                     "https://github.com/CAIC-AD/YOLOPv2/releases/download/V0.0.1/yolopv2.pt into weights/, "
+                     "or set HDMAP_YOLOP to its path.")
+        self.dtype = torch.float16 if DEV == "cuda" else torch.float32  # half precision only on the GPU
+        self.m = torch.jit.load(f, map_location=DEV).to(self.dtype).eval()
 
     @torch.no_grad()
     def __call__(self, bgr):
@@ -60,7 +79,7 @@ class Yolop:
         ph = (32 - nh % 32) % 32
         im = cv2.resize(bgr, (nw, nh), interpolation=cv2.INTER_AREA)
         im = cv2.copyMakeBorder(im, ph // 2, ph - ph // 2, 0, 0, cv2.BORDER_CONSTANT, value=(114, 114, 114))
-        x = torch.from_numpy(im[:, :, ::-1].copy()).to(DEV).permute(2, 0, 1)[None].half() / 255.0
+        x = torch.from_numpy(im[:, :, ::-1].copy()).to(DEV).permute(2, 0, 1)[None].to(self.dtype) / 255.0
         _, seg, ll = self.m(x)
         da = torch.softmax(seg.float(), 1)[:, 1:2]
         ll = ll.float()
@@ -82,13 +101,17 @@ def estimate_offsets(poses, g, refl, height, gz):
     of road cells and image brightness."""
     _, ros, _ = s2_lidar = __import__("common").lidar_index()
     P = PoseInterp(poses)
-    speeds = np.linalg.norm(np.diff(poses[:, :3, 3], axis=0), axis=1) * 20
+    speeds = np.linalg.norm(np.diff(poses[:, :3, 3], axis=0), axis=1) / scan_period()
     res = {}
     from scipy.spatial import cKDTree
     tr = poses[:, :2, 3]
     dense = np.concatenate([np.linspace(tr[i], tr[i + 1], 5, endpoint=False) for i in range(len(tr) - 1)])
     traj_tree = cKDTree(dense)
-    for cam in USE_CAMS:
+    for cam in map_cams():
+        if "time_offset_s" in cam_cfg(cam):
+            res[cam] = dict(offset_s=float(cam_cfg(cam)["time_offset_s"]), frames=0, score=[], fixed=True)
+            print(cam, "offset", res[cam]["offset_s"], "(fixed in rig.json)", flush=True)
+            continue
         idx, tns, files = camera_index()[cam]
         c = calib()[cam]
         cand = np.arange(-0.20, 0.201, 0.01)
@@ -137,6 +160,13 @@ def estimate_offsets(poses, g, refl, height, gz):
 
 def main():
     t0 = time.time()
+    USE_CAMS = map_cams()
+    if not USE_CAMS:
+        print("no cameras with \"use\": true in rig.json: skipping the camera step (LiDAR-only map)")
+        for f in ("rgb.png", "ll_prob.npy", "da_prob.npy", "cam_w.npy"):
+            if os.path.exists(os.path.join(BEV, f)):
+                os.remove(os.path.join(BEV, f))
+        return
     poses = s2.load_poses()
     g, refl_w, height, gz = load_grid()
     refl = np.load(os.path.join(BEV, "refl.npy"))
@@ -144,6 +174,9 @@ def main():
     if os.path.exists(offs_file):
         offs = {k: v["offset_s"] for k, v in json.load(open(offs_file)).items()}
     else:
+        offs = estimate_offsets(poses, g, refl, height, gz)
+    missing = [c for c in USE_CAMS if c not in offs]
+    if missing:  # time_offsets.json from an earlier rig without these cameras
         offs = estimate_offsets(poses, g, refl, height, gz)
     print("offsets", offs, time.time() - t0, flush=True)
     masks = dict(np.load(os.path.join(OUT, "ego_masks.npz")))
@@ -153,9 +186,10 @@ def main():
     acc = {k: torch.zeros(N, device=DEV, dtype=torch.float32) for k in ["w", "r", "g", "b", "ll", "da", "llw"]}
     observed = np.isfinite(refl) & (refl_w > 0.02)
     interps = {cam: PoseInterp(poses, offs[cam]) for cam in USE_CAMS}
-    # keyframes from front_mid timestamps
-    _, tmid, _ = camera_index()["front_mid"]
-    Pm = interps["front_mid"]
+    # keyframes from the main camera's timestamps
+    main = main_cam() if main_cam() in USE_CAMS else USE_CAMS[0]
+    _, tmid, _ = camera_index()[main]
+    Pm = interps[main]
     keys, last = [], None
     for j in range(len(tmid)):
         p = Pm(tmid[j])[:3, 3]
@@ -244,8 +278,8 @@ def main():
             dav = sample(da, uu, vv, W, H)[0]
             d = torch.hypot(X[ok, 0] - T[0, 3], X[ok, 1] - T[1, 3]).float()
             w = 1.0 / (1.0 + (d / 7.0) ** 2)
-            # side/back 16MP cams: slightly lower weight than the global-shutter front cam
-            w = w * (1.0 if cam in ("front_mid", "back") else 0.8)
+            # per-camera weight from rig.json (e.g. lower for rolling-shutter side cameras)
+            w = w * float(cam_cfg(cam)["weight"])
             fi = flat[ok]
             acc["w"].index_add_(0, fi, w)
             acc["b"].index_add_(0, fi, w * col[0])

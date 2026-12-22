@@ -1,7 +1,8 @@
 """HD-map review / correction tool (local web app).
 
-run:  python tool/server.py   then open http://127.0.0.1:8765
-Edits are saved to output/hdmap_edit.json (+ timestamped copies in output/history/).
+run:  python3 hdmap.py review <recording>   (or: HDMAP_REC=<recording> python3 tool/server.py)
+then open http://127.0.0.1:8765 (PORT changes the port).
+Edits are saved to <output>/hdmap_edit.json (+ timestamped copies in <output>/history/).
 """
 import io
 import json
@@ -18,7 +19,8 @@ from flask import Flask, Response, jsonify, request, send_file, send_from_direct
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from camproj import PoseInterp  # noqa: E402
-from common import OUT, REC, calib, camera_index, lidar_index  # noqa: E402
+from common import (OUT, REC, cam_cfg, calib, camera_index, cams, lidar_index, main_cam,  # noqa: E402
+                    map_cams, rig, scan_period)
 import s2_ground_map as s2  # noqa: E402
 from s6_export import export  # noqa: E402
 from s7_qa import run_qa, summary  # noqa: E402
@@ -29,7 +31,10 @@ EDIT = os.path.join(OUT, "hdmap_edit.json")
 HIST = os.path.join(OUT, "history")
 TILE = 256
 LEVELS = 7
-CAMS = ["front_mid", "front_left", "front_right", "back", "back_left", "back_right", "front_narrow"]
+CAMS = map_cams() + [c for c in cams() if c not in map_cams()]   # cameras that feed the map first
+MAIN = main_cam()
+if not os.path.exists(os.path.join(BEV, "grid.json")) or not os.path.exists(AUTO):
+    sys.exit(f"no map in {OUT}. Build it first with:  python3 hdmap.py run {REC}")
 
 app = Flask(__name__, static_folder=os.path.join(HERE, "static"))
 G = json.load(open(os.path.join(BEV, "grid.json")))
@@ -57,16 +62,22 @@ _refl = np.load(os.path.join(BEV, "refl.npy"))
 _obs = np.isfinite(_refl)
 LAYERS["refl"] = pyramid(gray_u8(_refl, 0, 60, 0.6))
 del _refl
-_rgb = cv2.imread(os.path.join(BEV, "rgb.png"))
-LAYERS["rgb"] = pyramid(_rgb)
-del _rgb
+if os.path.exists(os.path.join(BEV, "rgb.png")):   # camera orthophoto (absent for a LiDAR-only rig)
+    _rgb = cv2.imread(os.path.join(BEV, "rgb.png"))
+    LAYERS["rgb"] = pyramid(_rgb)
+    del _rgb
 GROUND = np.load(os.path.join(BEV, "ground_z.npy")).astype(np.float32)
 
 # camera / pose machinery
 POSES = s2.load_poses()
-OFFS = {k: v["offset_s"] for k, v in json.load(open(os.path.join(OUT, "time_offsets.json"))).items()}
-OFFS.setdefault("front_narrow", OFFS.get("front_mid", -0.1))
-INTERP = {c: PoseInterp(POSES, OFFS.get(c, -0.1)) for c in CAMS}
+_off_f = os.path.join(OUT, "time_offsets.json")
+OFFS = {k: v["offset_s"] for k, v in json.load(open(_off_f)).items()} if os.path.exists(_off_f) else {}
+for _c in CAMS:  # cameras not used for the map: fixed offset from rig.json, else the main camera's
+    OFFS.setdefault(_c, float(cam_cfg(_c).get("time_offset_s", OFFS.get(MAIN, -0.1))))
+INTERP = {c: PoseInterp(POSES, OFFS[c]) for c in CAMS}
+FILES = {f for c in CAMS for f in camera_index()[c][2]}   # the only images /img serves
+WMAX = max([float(cam_cfg(c)["weight"]) for c in map_cams()] or [1.0])
+HALF = scan_period() / 2
 _, LROS, _ = lidar_index()
 # keyframes: one per ~0.5 m of travel
 KEYS, last = [], None
@@ -76,7 +87,7 @@ for k in range(len(POSES)):
         KEYS.append(k)
         last = p
 KEYS = np.array(KEYS)
-KEY_T = (LROS[KEYS] - LROS[0]) * 1e-9 + 0.025
+KEY_T = (LROS[KEYS] - LROS[0]) * 1e-9 + HALF
 KEY_XY = POSES[KEYS][:, :2, 3]
 print("ready:", len(KEYS), "keyframes", flush=True)
 
@@ -92,7 +103,7 @@ def ground_z(x, y):
 def cam_frame(cam, key_i):
     """camera image nearest the keyframe time, with projection parameters."""
     idx, tns, files = camera_index()[cam]
-    t_ns = int(LROS[0] + (KEY_T[key_i] - 0.025) * 1e9) + int(0.025e9)
+    t_ns = int(LROS[0] + (KEY_T[key_i] - HALF) * 1e9) + int(HALF * 1e9)
     j = int(np.argmin(np.abs(tns - t_ns + int(OFFS.get(cam, -0.1) * 1e9))))
     T_ws = INTERP[cam](tns[j])
     c = calib()[cam]
@@ -127,7 +138,8 @@ def index():
 
 @app.route("/api/meta")
 def meta():
-    return jsonify(grid=G, tile=TILE, levels=LEVELS, layers=list(LAYERS), cams=CAMS,
+    return jsonify(grid=G, tile=TILE, levels=LEVELS, layers=list(LAYERS), cams=CAMS, main_cam=MAIN,
+                   name=rig()["name"],
                    keys=dict(n=len(KEYS), xy=np.round(KEY_XY[::2], 2).tolist(), t=np.round(KEY_T[::2], 2).tolist(), step=2),
                    ground=dict(x0=G["x0"], y0=G["y0"], res=G["res_z"], shape=list(GROUND.shape)),
                    edit_exists=os.path.exists(EDIT))
@@ -167,10 +179,10 @@ def tile(layer, z, tx, ty):
 
 @app.route("/img/<path:f>")
 def img(f):
-    full = os.path.normpath(os.path.join(REC, f))
-    if not full.startswith(os.path.join(REC, "cameras")):
+    if f not in FILES:
         return Response(status=403)
-    return send_file(full, mimetype="image/jpeg", max_age=86400)
+    full = os.path.join(REC, f)
+    return send_file(full, mimetype="image/png" if f.lower().endswith(".png") else "image/jpeg", max_age=86400)
 
 
 @app.route("/api/map", methods=["GET"])
@@ -228,7 +240,9 @@ def view():
     d = np.hypot(KEY_XY[:, 0] - x, KEY_XY[:, 1] - y)
     cand = np.argsort(d)[:400]
     best = None
-    cams = CAMS[:6] if want == "auto" else [want]
+    if not CAMS or (want != "auto" and want not in CAMS):
+        return jsonify(ok=False)
+    cams = (map_cams() or CAMS) if want == "auto" else [want]
     for ki in cand:
         if d[ki] > 35:
             break
@@ -241,7 +255,7 @@ def view():
                 continue
             # prefer 6-12 m away and near the image centre
             score = abs(zc[0] - 9) + 6 * abs(u[0] / c["W"] - 0.5) + 6 * abs(v[0] / c["H"] - 0.62)
-            if want == "auto" and cam not in ("front_mid", "back"):
+            if want == "auto" and float(cam_cfg(cam)["weight"]) < WMAX:   # prefer the best-weighted cameras
                 score += 1.5
             if best is None or score < best[0]:
                 best = (score, cam, int(ki))
@@ -252,7 +266,9 @@ def view():
 
 @app.route("/api/frame")
 def frame():
-    cam = request.args.get("cam", "front_mid")
+    cam = request.args.get("cam", MAIN)
+    if cam not in CAMS:
+        return jsonify(ok=False)
     k = int(np.clip(int(request.args.get("k", 0)), 0, len(KEYS) - 1))
     return jsonify(ok=True, **cam_frame(cam, k))
 

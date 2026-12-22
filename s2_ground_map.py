@@ -19,8 +19,7 @@ from scipy import ndimage
 from scipy.spatial.transform import Rotation
 
 sys.path.insert(0, os.path.dirname(__file__))
-from common import OUT, scan_xyz  # noqa: E402
-from s1_odometry import scan_times  # noqa: E402
+from common import OUT, scan_times, scan_xyz  # noqa: E402
 
 BEV = os.path.join(OUT, "bev")
 RES_HI = 0.05

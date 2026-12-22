@@ -1,4 +1,8 @@
-# Generated data (1.3 GB): maps, rasters, exports and logs; rebuild with ./run_all.sh
+# Generated data: maps, rasters, exports and logs (rebuild with: python3 hdmap.py run <recording>)
 output/
+hdmap_output/
+# YOLOPv2 weights (download link in README.md) and the downloaded demo
+weights/
+demo/
 __pycache__/
 *.pyc

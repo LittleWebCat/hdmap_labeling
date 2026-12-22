@@ -14,7 +14,7 @@ from scipy import ndimage
 from scipy.spatial import ConvexHull
 
 sys.path.insert(0, os.path.dirname(__file__))
-from common import OUT  # noqa: E402
+from common import OUT, rig  # noqa: E402
 from frenet import RefLine, grid, sample_strip  # noqa: E402
 import s2_ground_map as s2  # noqa: E402
 import s4b_lines as LN  # noqa: E402
@@ -984,8 +984,8 @@ def main():
                      width_m=round(l["width"], 2), unmarked=l["unmarked"], intersection_id=l.get("intersection_id"), note=l.get("note", ""),
                      source="auto") for l in lanes]
     hd = dict(
-        meta=dict(recording="20261125_125612",
-                  frame="odometry world = Ouster calibration frame (x fwd, y left, z up) of LiDAR scan 0; metres",
+        meta=dict(recording=rig()["name"],
+                  frame="odometry world = LiDAR sensor frame (x fwd, y left, z up) of LiDAR scan 0; metres",
                   georeferenced=False, created_by="hdmap_labeling/s5_build_map.py",
                   schema="hdmap_labeling v1 (exports to Argoverse 2 map format, see s6_export.py)",
                   arms=arm_info),

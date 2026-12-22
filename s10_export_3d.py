@@ -21,7 +21,7 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from common import OUT, T_calib_from_pcd  # noqa: E402
+from common import OUT, T_calib_from_pcd, rig  # noqa: E402
 
 RGB = {
     "SOLID_WHITE": (240, 240, 240), "DASHED_WHITE": (200, 200, 200), "DOUBLE_SOLID_WHITE": (240, 240, 240),
@@ -111,13 +111,13 @@ def main():
     layers = build_layers(hd)
     T_cp = T_calib_from_pcd()
     doc = dict(
-        version=saved, source=os.path.abspath(src), recording="20261125_125612",
+        version=saved, source=os.path.abspath(src), recording=rig()["name"],
         frame=dict(name="map", units="m",
-                   description="Ouster calibration frame (x forward, y left, z up) of LiDAR scan 0. "
-                               "Not georeferenced (the recording has no GPS)."),
+                   description="LiDAR sensor frame (x forward, y left, z up) of LiDAR scan 0. "
+                               "Not georeferenced."),
         lidar_frames=dict(
-            calib="Ouster sensor/calibration frame of a scan (x forward, y left, z up). X_map = T_map_from_calib(scan) @ X_calib",
-            os_lidar="frame of the raw .pcd points. X_calib = T_calib_from_os_lidar @ X_os_lidar"),
+            calib="LiDAR sensor frame of a scan (x forward, y left, z up). X_map = T_map_from_calib(scan) @ X_calib",
+            os_lidar="frame of the raw point files. X_calib = T_calib_from_os_lidar @ X_os_lidar"),
         T_calib_from_os_lidar=np.round(T_cp, 6).tolist(),
         poses="poses.csv: per scan T_map_from_calib (LiDAR odometry + loop closure, ~3 cm consistency)",
         z="z is the road surface height in the map frame",
@@ -137,7 +137,7 @@ def main():
             w.writerow([int(P["index"][i]), int(P["ros_ns"][i]), int(P["wall_ns"][i])] +
                        [f"{v:.7f}" for v in P["poses"][i].reshape(-1)])
 
-    for fn in ("log_map_archive_20261125_125612.json", "extras_20261125_125612.json"):
+    for fn in (f"log_map_archive_{rig()['name']}.json", f"extras_{rig()['name']}.json"):
         p = os.path.join(OUT, "export", fn)
         if os.path.exists(p) and os.path.getmtime(p) >= os.path.getmtime(src) - 5:
             shutil.copy(p, out)
