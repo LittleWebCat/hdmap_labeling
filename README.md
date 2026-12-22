@@ -122,6 +122,16 @@ python3 tools/make_demo.py <recording> --center X Y --size 200 --out demo_inters
 This cuts one area of a finished map, with the camera frames that see it, into a small review-only
 recording and a zip. X Y are map coordinates, which the review tool shows under the cursor.
 
+Before you publish camera images, blur people and vehicles (faces, licence plates):
+
+```bash
+pip install ultralytics
+python3 tools/blur_people_vehicles.py demo_intersection --model yolo11x-seg.pt --sheet check.jpg
+```
+
+It rewrites the images in place, so run it on the demo folder, not on your recording, and zip the folder
+again afterwards. Look at `check.jpg` and a few frames yourself: automatic detection can miss things.
+
 ## License
 
 The code is released under the [MIT License](LICENSE).
